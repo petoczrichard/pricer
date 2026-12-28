@@ -106,19 +106,19 @@ class PricingEngine:
         if model == Model.BLACK_SCHOLES:
             if spots is None or forwards is not None:
                 raise InputError("BlackScholes requires spots only")
-            underlying = spots
+            underlying_prices = spots
         else:
             if forwards is None or spots is not None:
                 raise InputError("forward models require forwards only")
-            underlying = forwards
+            underlying_prices = forwards
         if model == Model.BACHELIER:
             if normal_volatilities is None or volatilities is not None:
                 raise InputError("Bachelier requires normal_volatilities only")
-            sigma = normal_volatilities
+            model_volatilities = normal_volatilities
         else:
             if volatilities is None or normal_volatilities is not None:
                 raise InputError("lognormal models require volatilities only")
-            sigma = volatilities
+            model_volatilities = volatilities
         return self._engine.price_batch(
-            strikes, maturities, underlying, sigma, rates, model, _side(option_type),
+            strikes, maturities, underlying_prices, model_volatilities, rates, model, _side(option_type),
         )

@@ -9,8 +9,8 @@ void check_threads(int threads) {
         throw Unsupported("multiple threads require an OpenMP build");
 }
 
-double required(std::optional<double> field, const char* name) {
-    if (!field) throw InputError(std::string(name) + " is required for this model");
+double required(std::optional<double> field, const char* field_name) {
+    if (!field) throw InputError(std::string(field_name) + " is required for this model");
     return *field;
 }
 
@@ -19,15 +19,15 @@ valuation::Inputs resolve(const PriceRequest& request) {
     if (market.currency.size() != 3 ||
         market.currency.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos)
         throw InputError("currency must be a three-letter uppercase code");
-    const double t = market.years(option.maturity);
-    if (option.settlement && market.years(*option.settlement) != t)
+    const double years_to_expiry = market.years(option.maturity);
+    if (option.settlement && market.years(*option.settlement) != years_to_expiry)
         throw Unsupported("only settlement at expiry is supported");
     const double underlying = model == Model::black_scholes
         ? required(market.spot, "spot") : required(market.forward, "forward");
-    const double vol = model == Model::bachelier
+    const double volatility = model == Model::bachelier
         ? required(market.normal_volatility, "normal_volatility")
         : required(market.volatility, "volatility");
-    return {option.strike, t, underlying, vol, market.rate};
+    return {option.strike, years_to_expiry, underlying, volatility, market.rate};
 }
 
 } // namespace
@@ -38,25 +38,27 @@ PricingEngine::PricingEngine(EngineConfig config) : config_(config) {
 
 PriceResult PricingEngine::price(const PriceRequest& request) const {
     using Clock = std::chrono::steady_clock;
-    const auto start = Clock::now();
-    const auto x = resolve(request);
+    const auto start_time = Clock::now();
+    const auto inputs = resolve(request);
     PriceResult result{0, request.market.currency, request.market.version,
                        request.model, request.method, {}, {}, 0};
     const auto side = request.instrument.side;
-    if (auto* mc = std::get_if<MonteCarlo>(&result.method)) {
-        if (mc->threads == 0) mc->threads = config_.threads;
-        check_threads(mc->threads);
-        const auto [pv, se] = valuation::simulate(x, request.model, side, *mc);
-        if (!std::isfinite(se)) throw NumericalError("nonfinite Monte Carlo standard error");
-        result.price = pv;
-        result.standard_error = se;
-        const double half_width = 1.959963984540054 * se;
-        result.confidence_interval = std::pair{pv - half_width, pv + half_width};
+    if (auto* monte_carlo = std::get_if<MonteCarlo>(&result.method)) {
+        if (monte_carlo->threads == 0) monte_carlo->threads = config_.threads;
+        check_threads(monte_carlo->threads);
+        const auto [estimated_price, standard_error] =
+            valuation::simulate(inputs, request.model, side, *monte_carlo);
+        if (!std::isfinite(standard_error)) throw NumericalError("nonfinite Monte Carlo standard error");
+        result.price = estimated_price;
+        result.standard_error = standard_error;
+        const double margin_of_error = 1.959963984540054 * standard_error;
+        result.confidence_interval = std::pair{
+            estimated_price - margin_of_error, estimated_price + margin_of_error};
     } else {
-        result.price = valuation::analytical(x, request.model, side);
+        result.price = valuation::analytical(inputs, request.model, side);
     }
     if (!std::isfinite(result.price)) throw NumericalError("nonfinite option price");
-    result.execution_time = std::chrono::duration<double>(Clock::now() - start).count();
+    result.execution_time = std::chrono::duration<double>(Clock::now() - start_time).count();
     return result;
 }
 

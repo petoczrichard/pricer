@@ -44,7 +44,7 @@ struct MarketSnapshot {
     const std::uint64_t version = 0;
 
     double years(const Maturity& term) const {
-        if (auto t = std::get_if<double>(&term)) return *t;
+        if (auto year_fraction = std::get_if<double>(&term)) return *year_fraction;
         if (!as_of) throw InputError("as_of is required for dated contracts");
         return (std::get<Date>(term) - *as_of).count() / 365.0;
     }

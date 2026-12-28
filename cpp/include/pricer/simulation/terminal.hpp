@@ -12,24 +12,24 @@ namespace pricer::simulation {
 // Counter lanes 2 and 3 reserve a stream purpose and a time/factor coordinate.
 inline std::pair<double, double> normals(std::uint64_t seed, std::uint64_t pair_index) {
     using Word = std::uint32_t;
-    using Wide = std::uint64_t;
-    std::array<Word, 4> c{Word(pair_index), Word(pair_index >> 32), 1, 0};
-    Word k0 = Word(seed), k1 = Word(seed >> 32);
+    using WideWord = std::uint64_t;
+    std::array<Word, 4> counter{Word(pair_index), Word(pair_index >> 32), 1, 0};
+    Word low_key = Word(seed), high_key = Word(seed >> 32);
     for (int round = 0; round < 10; ++round) {
-        const Wide a = Wide{0xD2511F53} * c[0];
-        const Wide b = Wide{0xCD9E8D57} * c[2];
-        c = {Word(b >> 32) ^ c[1] ^ k0, Word(b),
-             Word(a >> 32) ^ c[3] ^ k1, Word(a)};
-        k0 += 0x9E3779B9u;
-        k1 += 0xBB67AE85u;
+        const WideWord lane0_product = WideWord{0xD2511F53} * counter[0];
+        const WideWord lane2_product = WideWord{0xCD9E8D57} * counter[2];
+        counter = {Word(lane2_product >> 32) ^ counter[1] ^ low_key, Word(lane2_product),
+                   Word(lane0_product >> 32) ^ counter[3] ^ high_key, Word(lane0_product)};
+        low_key += 0x9E3779B9u;
+        high_key += 0xBB67AE85u;
     }
-    const auto uniform = [](Word hi, Word lo) {
+    const auto unit_uniform = [](Word high_bits, Word low_bits) {
         // Midpoints of 2^52 bins avoid both endpoints.
-        return (static_cast<double>((Wide{hi} << 20) | (lo >> 12)) + 0.5) * 0x1p-52;
+        return (static_cast<double>((WideWord{high_bits} << 20) | (low_bits >> 12)) + 0.5) * 0x1p-52;
     };
-    const double radius = std::sqrt(-2.0 * std::log(uniform(c[0], c[1])));
-    const double theta = 2.0 * std::numbers::pi * uniform(c[2], c[3]);
-    return {radius * std::cos(theta), radius * std::sin(theta)};
+    const double radius = std::sqrt(-2.0 * std::log(unit_uniform(counter[0], counter[1])));
+    const double angle = 2.0 * std::numbers::pi * unit_uniform(counter[2], counter[3]);
+    return {radius * std::cos(angle), radius * std::sin(angle)};
 }
 
 struct Moments {
@@ -45,9 +45,9 @@ struct Moments {
 
     void merge(const Moments& other) {
         const double delta = other.mean - mean;
-        const double weight = static_cast<double>(other.count) / (count + other.count);
-        m2 += other.m2 + delta * delta * count * weight;
-        mean += delta * weight;
+        const double other_weight = static_cast<double>(other.count) / (count + other.count);
+        m2 += other.m2 + delta * delta * count * other_weight;
+        mean += delta * other_weight;
         count += other.count;
     }
 

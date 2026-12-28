@@ -15,14 +15,14 @@ for method in (Analytical(), MonteCarlo(paths=1_000_000, seed=42)):
     print(type(method).__name__, result.price, result.standard_error)
 
 strikes = np.array([95.0, 100.0, 105.0])
-scalar = [
-    engine.price(EuropeanOption(k, 1.0), market, BlackScholes()).price
-    for k in strikes
+scalar_prices = [
+    engine.price(EuropeanOption(strike, 1.0), market, BlackScholes()).price
+    for strike in strikes
 ]
-batch = engine.price_batch(
+batch_prices = engine.price_batch(
     strikes=strikes, maturities=np.ones_like(strikes), model=BlackScholes(),
     spots=np.full_like(strikes, market.spot), rates=np.full_like(strikes, market.rate),
     volatilities=np.full_like(strikes, market.volatility),
 )
-print("Scalar", scalar)
-print("Batch", batch)
+print("Scalar", scalar_prices)
+print("Batch", batch_prices)

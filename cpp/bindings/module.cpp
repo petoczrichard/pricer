@@ -24,20 +24,20 @@ std::span<const double> view(const Array& array) {
 
 Output batch(const PricingEngine& engine, Array strikes, Array maturities, Array underlyings,
              Array volatilities, Array rates, Model model, Side side) {
-    const Batch inputs{view(strikes), view(maturities), view(underlyings),
-                       view(volatilities), view(rates), model, side};
-    auto values = std::make_unique<std::vector<double>>();
+    const Batch batch_inputs{view(strikes), view(maturities), view(underlyings),
+                             view(volatilities), view(rates), model, side};
+    auto prices = std::make_unique<std::vector<double>>();
     {
-        nb::gil_scoped_release release;
-        *values = engine.price_batch(inputs);
+        nb::gil_scoped_release release_gil;
+        *prices = engine.price_batch(batch_inputs);
     }
     // Keep storage alive through NumPy's base object, including empty results.
-    if (values->empty()) values->reserve(1);
-    nb::capsule owner(values.get(), [](void* p) noexcept {
-        delete static_cast<std::vector<double>*>(p);
+    if (prices->empty()) prices->reserve(1);
+    nb::capsule storage_owner(prices.get(), [](void* price_vector) noexcept {
+        delete static_cast<std::vector<double>*>(price_vector);
     });
-    auto* storage = values.release();
-    return Output(storage->data(), {storage->size()}, owner);
+    auto* price_storage = prices.release();
+    return Output(price_storage->data(), {price_storage->size()}, storage_owner);
 }
 
 PriceResult price(const PricingEngine& engine, double strike, double maturity,
@@ -53,19 +53,19 @@ PriceResult price(const PricingEngine& engine, double strike, double maturity,
 }
 } // namespace
 
-NB_MODULE(_native, m) {
-    nb::exception<InputError> input(m, "InputError", PyExc_ValueError);
-    nb::exception<Unsupported>(m, "Unsupported", input.ptr());
-    nb::exception<NumericalError>(m, "NumericalError", PyExc_ArithmeticError);
-    nb::enum_<Side>(m, "Side")
+NB_MODULE(_native, module) {
+    nb::exception<InputError> input_error(module, "InputError", PyExc_ValueError);
+    nb::exception<Unsupported>(module, "Unsupported", input_error.ptr());
+    nb::exception<NumericalError>(module, "NumericalError", PyExc_ArithmeticError);
+    nb::enum_<Side>(module, "Side")
         .value("CALL", Side::call).value("PUT", Side::put);
-    nb::enum_<Model>(m, "Model")
+    nb::enum_<Model>(module, "Model")
         .value("BLACK_SCHOLES", Model::black_scholes)
         .value("BLACK76", Model::black76)
         .value("BACHELIER", Model::bachelier);
 
-    nb::class_<Analytical>(m, "Analytical").def(nb::init<>());
-    nb::class_<MonteCarlo>(m, "MonteCarlo")
+    nb::class_<Analytical>(module, "Analytical").def(nb::init<>());
+    nb::class_<MonteCarlo>(module, "MonteCarlo")
         .def("__init__", [](MonteCarlo* self, std::uint64_t paths, std::uint64_t seed,
                             bool antithetic, int threads) {
             new (self) MonteCarlo{paths, seed, antithetic, threads};
@@ -75,7 +75,7 @@ NB_MODULE(_native, m) {
         .def_ro("antithetic", &MonteCarlo::antithetic)
         .def_ro("threads", &MonteCarlo::threads);
 
-    nb::class_<PriceResult>(m, "PriceResult")
+    nb::class_<PriceResult>(module, "PriceResult")
         .def_ro("price", &PriceResult::price)
         .def_ro("currency", &PriceResult::currency)
         .def_ro("snapshot_version", &PriceResult::snapshot_version)
@@ -85,7 +85,7 @@ NB_MODULE(_native, m) {
         .def_ro("confidence_interval", &PriceResult::confidence_interval)
         .def_ro("execution_time", &PriceResult::execution_time);
 
-    nb::class_<PricingEngine>(m, "Engine")
+    nb::class_<PricingEngine>(module, "Engine")
         .def("__init__", [](PricingEngine* self, int threads) {
             new (self) PricingEngine(make_engine({threads}));
         })
@@ -97,9 +97,9 @@ NB_MODULE(_native, m) {
              "underlyings"_a.noconvert(), "volatilities"_a.noconvert(),
              "rates"_a.noconvert(), "model"_a, "side"_a);
 
-    m.attr("has_openmp") = valuation::has_openmp();
-    m.attr("block_size") = valuation::block_size;
-    m.attr("rng") = valuation::rng;
-    m.attr("compiler") = valuation::compiler();
-    m.attr("floating_point_options") = valuation::floating_point_options();
+    module.attr("has_openmp") = valuation::has_openmp();
+    module.attr("block_size") = valuation::block_size;
+    module.attr("rng") = valuation::rng;
+    module.attr("compiler") = valuation::compiler();
+    module.attr("floating_point_options") = valuation::floating_point_options();
 }

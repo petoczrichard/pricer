@@ -7,56 +7,59 @@
 namespace pricer::valuation {
 namespace {
 
-double cdf(double x) {
-    return 0.5 * std::erfc(-x * std::numbers::sqrt2 / 2.0);
+double cdf(double standard_score) {
+    return 0.5 * std::erfc(-standard_score * std::numbers::sqrt2 / 2.0);
 }
 
-template<Model M>
+template<Model PricingModel>
 struct Distribution {
-    double discount, forward, strike, deviation;
+    double discount_factor, forward, strike, deviation;
 
-    explicit Distribution(Inputs x)
-        : discount(std::exp(-x.rate * x.maturity)),
-          forward(M == Model::black_scholes ? x.underlying / discount : x.underlying),
-          strike(x.strike), deviation(x.volatility * std::sqrt(x.maturity)) {}
+    explicit Distribution(Inputs inputs)
+        : discount_factor(std::exp(-inputs.rate * inputs.maturity)),
+          forward(PricingModel == Model::black_scholes
+                      ? inputs.underlying / discount_factor : inputs.underlying),
+          strike(inputs.strike), deviation(inputs.volatility * std::sqrt(inputs.maturity)) {}
 
-    double intrinsic(double sign) const {
-        return discount * std::max(sign * (forward - strike), 0.0);
+    double intrinsic(double payoff_sign) const {
+        return discount_factor * std::max(payoff_sign * (forward - strike), 0.0);
     }
 
-    double value(double sign) const {
-        if (deviation == 0) return intrinsic(sign);
-        const double difference = sign * (forward - strike);
-        if constexpr (M == Model::bachelier) {
-            const double d = difference / deviation;
-            const double density = std::exp(-0.5 * d * d) /
-                                   std::sqrt(2.0 * std::numbers::pi);
-            return discount * std::max(difference * cdf(d) + deviation * density, 0.0);
+    double value(double payoff_sign) const {
+        if (deviation == 0) return intrinsic(payoff_sign);
+        const double difference = payoff_sign * (forward - strike);
+        if constexpr (PricingModel == Model::bachelier) {
+            const double standard_score = difference / deviation;
+            const double normal_density = std::exp(-0.5 * standard_score * standard_score) /
+                                          std::sqrt(2.0 * std::numbers::pi);
+            return discount_factor * std::max(
+                difference * cdf(standard_score) + deviation * normal_density, 0.0);
         } else {
-            const double z = std::log(forward / strike) / deviation;
-            const double d1 = z + 0.5 * deviation;
-            const double d2 = z - 0.5 * deviation;
-            const double value = sign * (forward * cdf(sign * d1) - strike * cdf(sign * d2));
-            return discount * std::max(value, 0.0);
+            const double scaled_log_moneyness = std::log(forward / strike) / deviation;
+            const double d1 = scaled_log_moneyness + 0.5 * deviation;
+            const double d2 = scaled_log_moneyness - 0.5 * deviation;
+            const double undiscounted_price = payoff_sign *
+                (forward * cdf(payoff_sign * d1) - strike * cdf(payoff_sign * d2));
+            return discount_factor * std::max(undiscounted_price, 0.0);
         }
     }
 
-    double sample(double z, double sign) const {
-        double terminal;
-        if constexpr (M == Model::bachelier)
-            terminal = forward + deviation * z;
+    double sample(double normal_draw, double payoff_sign) const {
+        double terminal_price;
+        if constexpr (PricingModel == Model::bachelier)
+            terminal_price = forward + deviation * normal_draw;
         else
-            terminal = forward * std::exp(deviation * (z - 0.5 * deviation));
-        return discount * std::max(sign * (terminal - strike), 0.0);
+            terminal_price = forward * std::exp(deviation * (normal_draw - 0.5 * deviation));
+        return discount_factor * std::max(payoff_sign * (terminal_price - strike), 0.0);
     }
 };
 
-template<class F>
-auto dispatch(Model model, F f) {
+template<class Operation>
+auto dispatch(Model model, Operation operation) {
     switch (model) {
-        case Model::black_scholes: return f.template operator()<Model::black_scholes>();
-        case Model::black76: return f.template operator()<Model::black76>();
-        case Model::bachelier: return f.template operator()<Model::bachelier>();
+        case Model::black_scholes: return operation.template operator()<Model::black_scholes>();
+        case Model::black76: return operation.template operator()<Model::black76>();
+        case Model::bachelier: return operation.template operator()<Model::bachelier>();
     }
     throw Unsupported("unsupported European pricing model");
 }
@@ -67,70 +70,77 @@ double direction(Side side) {
     throw InputError("invalid option side");
 }
 
-template<Model M>
-void validate(Inputs x) {
-    if (!std::isfinite(x.maturity) || x.maturity < 0)
+template<Model PricingModel>
+void validate(Inputs inputs) {
+    if (!std::isfinite(inputs.maturity) || inputs.maturity < 0)
         throw InputError("maturity must be finite and nonnegative");
-    if (!std::isfinite(x.rate)) throw InputError("rate must be finite");
-    if (!std::isfinite(x.volatility) || x.volatility < 0)
+    if (!std::isfinite(inputs.rate)) throw InputError("rate must be finite");
+    if (!std::isfinite(inputs.volatility) || inputs.volatility < 0)
         throw InputError("volatility must be finite and nonnegative");
-    if (!std::isfinite(x.underlying)) throw InputError("underlying must be finite");
-    if (!std::isfinite(x.strike)) throw InputError("strike must be finite");
-    if constexpr (M != Model::bachelier) {
-        if (x.underlying <= 0) throw InputError("lognormal underlying must be positive");
-        if (x.strike <= 0) throw InputError("lognormal strike must be positive");
+    if (!std::isfinite(inputs.underlying)) throw InputError("underlying must be finite");
+    if (!std::isfinite(inputs.strike)) throw InputError("strike must be finite");
+    if constexpr (PricingModel != Model::bachelier) {
+        if (inputs.underlying <= 0) throw InputError("lognormal underlying must be positive");
+        if (inputs.strike <= 0) throw InputError("lognormal strike must be positive");
     }
-    if (std::abs(x.rate * x.maturity) > 700 ||
-        !std::isfinite(x.volatility * std::sqrt(x.maturity)))
+    if (std::abs(inputs.rate * inputs.maturity) > 700 ||
+        !std::isfinite(inputs.volatility * std::sqrt(inputs.maturity)))
         throw InputError("rate or volatility out of range for maturity");
-    if constexpr (M == Model::black_scholes) {
-        const double forward = x.underlying / std::exp(-x.rate * x.maturity);
+    if constexpr (PricingModel == Model::black_scholes) {
+        const double forward = inputs.underlying / std::exp(-inputs.rate * inputs.maturity);
         if (!std::isfinite(forward) || forward == 0)
             throw InputError("implied forward out of range");
     }
 }
 
-Inputs row(const Batch& b, std::size_t i) {
-    return {b.strikes[i], b.maturities[i], b.underlyings[i], b.volatilities[i], b.rates[i]};
+Inputs row(const Batch& batch, std::size_t row_index) {
+    return {batch.strikes[row_index], batch.maturities[row_index], batch.underlyings[row_index],
+            batch.volatilities[row_index], batch.rates[row_index]};
 }
 
-template<Model M>
-Estimate run(Inputs x, double sign, MonteCarlo mc) {
-    validate<M>(x);
-    const auto n = mc.paths / (mc.antithetic ? 2 : 1);
-    if (n < 2 || (mc.antithetic && mc.paths % 2))
+template<Model PricingModel>
+Estimate run(Inputs inputs, double payoff_sign, MonteCarlo settings) {
+    validate<PricingModel>(inputs);
+    const auto observation_count = settings.paths / (settings.antithetic ? 2 : 1);
+    if (observation_count < 2 || (settings.antithetic && settings.paths % 2))
         throw InputError("need at least two observations and complete antithetic pairs");
-    const Distribution<M> dist(x);
-    if (dist.deviation == 0) return {dist.intrinsic(sign), 0.0};
+    const Distribution<PricingModel> distribution(inputs);
+    if (distribution.deviation == 0) return {distribution.intrinsic(payoff_sign), 0.0};
 
     // Bound scratch space even for very large runs. Each block owns its reduction.
-    constexpr int wave = 256;
-    std::array<simulation::Moments, wave> partial;
-    simulation::Moments total;
-    const auto blocks = 1 + (n - 1) / block_size;
-    for (std::uint64_t base = 0; base < blocks; base += wave) {
-        const int size = static_cast<int>(std::min<std::uint64_t>(wave, blocks - base));
+    constexpr int blocks_per_wave = 256;
+    std::array<simulation::Moments, blocks_per_wave> block_moments;
+    simulation::Moments overall_moments;
+    const auto block_count = 1 + (observation_count - 1) / block_size;
+    for (std::uint64_t wave_start = 0; wave_start < block_count; wave_start += blocks_per_wave) {
+        const int wave_size = static_cast<int>(
+            std::min<std::uint64_t>(blocks_per_wave, block_count - wave_start));
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) num_threads(mc.threads) if(mc.threads > 1 && size > 1)
+#pragma omp parallel for schedule(static) num_threads(settings.threads) if(settings.threads > 1 && wave_size > 1)
 #endif
-        for (int b = 0; b < size; ++b) {
-            const auto first = (base + b) * block_size;
-            const auto count = std::min<std::uint64_t>(block_size, n - first);
-            simulation::Moments local;
-            const auto observe = [&](double z) {
-                const double pv = dist.sample(z, sign);
-                local.add(mc.antithetic ? 0.5 * pv + 0.5 * dist.sample(-z, sign) : pv);
+        for (int block_offset = 0; block_offset < wave_size; ++block_offset) {
+            const auto first_observation = (wave_start + block_offset) * block_size;
+            const auto block_observations =
+                std::min<std::uint64_t>(block_size, observation_count - first_observation);
+            simulation::Moments local_moments;
+            const auto observe = [&](double normal_draw) {
+                const double discounted_payoff = distribution.sample(normal_draw, payoff_sign);
+                local_moments.add(settings.antithetic
+                    ? 0.5 * discounted_payoff + 0.5 * distribution.sample(-normal_draw, payoff_sign)
+                    : discounted_payoff);
             };
-            for (std::uint64_t j = 0; j < count; j += 2) {
-                const auto [z0, z1] = simulation::normals(mc.seed, (first + j) / 2);
-                observe(z0);
-                if (j + 1 < count) observe(z1);
+            for (std::uint64_t offset = 0; offset < block_observations; offset += 2) {
+                const auto [first_draw, second_draw] =
+                    simulation::normals(settings.seed, (first_observation + offset) / 2);
+                observe(first_draw);
+                if (offset + 1 < block_observations) observe(second_draw);
             }
-            partial[b] = local;
+            block_moments[block_offset] = local_moments;
         }
-        for (int b = 0; b < size; ++b) total.merge(partial[b]);
+        for (int block_offset = 0; block_offset < wave_size; ++block_offset)
+            overall_moments.merge(block_moments[block_offset]);
     }
-    return {total.mean, total.standard_error()};
+    return {overall_moments.mean, overall_moments.standard_error()};
 }
 
 } // namespace
@@ -157,52 +167,56 @@ bool has_openmp() noexcept {
 #endif
 }
 
-double analytical(Inputs x, Model model, Side side) {
-    const double sign = direction(side);
-    return dispatch(model, [&]<Model M>() {
-        validate<M>(x);
-        return Distribution<M>(x).value(sign);
+double analytical(Inputs inputs, Model model, Side side) {
+    const double payoff_sign = direction(side);
+    return dispatch(model, [&]<Model PricingModel>() {
+        validate<PricingModel>(inputs);
+        return Distribution<PricingModel>(inputs).value(payoff_sign);
     });
 }
 
 std::vector<double> analytical_batch(const Batch& batch, int threads) {
-    const auto n = batch.strikes.size();
-    if (batch.maturities.size() != n || batch.underlyings.size() != n ||
-        batch.volatilities.size() != n || batch.rates.size() != n)
+    const auto row_count = batch.strikes.size();
+    if (batch.maturities.size() != row_count || batch.underlyings.size() != row_count ||
+        batch.volatilities.size() != row_count || batch.rates.size() != row_count)
         throw InputError("batch arrays must have equal lengths");
-    const double sign = direction(batch.side);
-    return dispatch(batch.model, [&]<Model M>() {
-        for (std::size_t i = 0; i < n; ++i) {
+    const double payoff_sign = direction(batch.side);
+    return dispatch(batch.model, [&]<Model PricingModel>() {
+        for (std::size_t row_index = 0; row_index < row_count; ++row_index) {
             try {
-                validate<M>(row(batch, i));
-            } catch (const InputError& e) {
-                throw InputError("row " + std::to_string(i) + ": " + e.what());
+                validate<PricingModel>(row(batch, row_index));
+            } catch (const InputError& error) {
+                throw InputError("row " + std::to_string(row_index) + ": " + error.what());
             }
         }
-        std::vector<double> prices(n);
-        const auto blocks = static_cast<std::ptrdiff_t>(n / block_size + (n % block_size != 0));
+        std::vector<double> prices(row_count);
+        const auto block_count = static_cast<std::ptrdiff_t>(
+            row_count / block_size + (row_count % block_size != 0));
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1 && blocks > 1)
+#pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1 && block_count > 1)
 #endif
-        for (std::ptrdiff_t b = 0; b < blocks; ++b) {
-            const auto first = b * block_size;
-            const auto end = std::min(n, first + block_size);
+        for (std::ptrdiff_t block_index = 0; block_index < block_count; ++block_index) {
+            const auto first_row = block_index * block_size;
+            const auto end_row = std::min(row_count, first_row + block_size);
 #if defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd
 #endif
-            for (std::size_t i = first; i < end; ++i)
-                prices[i] = Distribution<M>(row(batch, i)).value(sign);
+            for (std::size_t row_index = first_row; row_index < end_row; ++row_index)
+                prices[row_index] =
+                    Distribution<PricingModel>(row(batch, row_index)).value(payoff_sign);
         }
-        for (std::size_t i = 0; i < n; ++i)
-            if (!std::isfinite(prices[i]))
-                throw NumericalError("nonfinite price at row " + std::to_string(i));
+        for (std::size_t row_index = 0; row_index < row_count; ++row_index)
+            if (!std::isfinite(prices[row_index]))
+                throw NumericalError("nonfinite price at row " + std::to_string(row_index));
         return prices;
     });
 }
 
-Estimate simulate(Inputs x, Model model, Side side, MonteCarlo settings) {
-    const double sign = direction(side);
-    return dispatch(model, [&]<Model M>() { return run<M>(x, sign, settings); });
+Estimate simulate(Inputs inputs, Model model, Side side, MonteCarlo settings) {
+    const double payoff_sign = direction(side);
+    return dispatch(model, [&]<Model PricingModel>() {
+        return run<PricingModel>(inputs, payoff_sign, settings);
+    });
 }
 
 } // namespace pricer::valuation
