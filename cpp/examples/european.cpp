@@ -1,0 +1,17 @@
+#include <pricer/application/engine.hpp>
+#include <iomanip>
+#include <iostream>
+
+int main() {
+    using namespace pricer;
+    const auto engine = make_engine();
+    PriceRequest request{
+        EuropeanOption{100.0, 1.0, Side::call},
+        MarketSnapshot{.rate = 0.05, .spot = 100.0, .volatility = 0.20},
+        Model::black_scholes
+    };
+    std::cout << std::setprecision(12) << "Analytical " << engine.price(request).price << '\n';
+    request.method = MonteCarlo{.paths = 1'000'000, .seed = 42};
+    const auto result = engine.price(request);
+    std::cout << "Monte Carlo " << result.price << " (SE " << *result.standard_error << ")\n";
+}
