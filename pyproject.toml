@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.10", "nanobind>=2.4"]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.9.2"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -9,7 +9,7 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.23"]
 
 [tool.scikit-build]
-wheel.packages = ["python/pricer"]
+wheel.packages = []
 
 [tool.scikit-build.cmake.define]
 PRICER_BUILD_PYTHON = "ON"

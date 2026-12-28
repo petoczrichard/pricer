@@ -37,8 +37,21 @@ endif()
 
 if(PRICER_BUILD_PYTHON)
     find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
-    find_package(nanobind CONFIG REQUIRED)
-    nanobind_add_module(_native cpp/bindings/module.cpp)
+    find_package(nanobind 2.9.2 CONFIG REQUIRED)
+    nanobind_add_module(_native
+        bindings/module.cpp
+        bindings/domain.cpp
+        bindings/engine.cpp
+    )
     target_link_libraries(_native PRIVATE pricer::pricer)
+    set(python_root "${CMAKE_CURRENT_BINARY_DIR}/python/$<CONFIG>")
+    set_target_properties(_native PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${python_root}/pricer"
+        RUNTIME_OUTPUT_DIRECTORY "${python_root}/pricer"
+    )
+    file(GENERATE OUTPUT "${python_root}/pricer/__init__.py"
+         INPUT "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/__init__.py")
     install(TARGETS _native LIBRARY DESTINATION pricer RUNTIME DESTINATION pricer)
+    install(FILES bindings/python/__init__.py DESTINATION pricer)
+    add_subdirectory(stubs)
 endif()
