@@ -193,7 +193,9 @@ std::vector<double> analytical_batch(const Batch& batch, int threads) {
         const auto block_count = static_cast<std::ptrdiff_t>(
             row_count / block_size + (row_count % block_size != 0));
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1 && block_count > 1)
+        // Make the capture explicit in C++ code for MSVC's OpenMP parser.
+        const int thread_count = threads;
+#pragma omp parallel for schedule(static) num_threads(thread_count) if(thread_count > 1 && block_count > 1)
 #endif
         for (std::ptrdiff_t block_index = 0; block_index < block_count; ++block_index) {
             const auto first_row = block_index * block_size;

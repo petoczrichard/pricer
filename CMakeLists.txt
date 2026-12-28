@@ -37,7 +37,10 @@ endif()
 
 if(PRICER_BUILD_PYTHON)
     find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
-    find_package(nanobind 2.9.2 CONFIG REQUIRED)
+    find_package(nanobind CONFIG REQUIRED)
+    if(nanobind_VERSION VERSION_LESS "2.9.2")
+        message(FATAL_ERROR "nanobind >= 2.9.2 is required.")
+    endif()
     nanobind_add_module(_native
         bindings/module.cpp
         bindings/domain.cpp
