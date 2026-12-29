@@ -1,3 +1,4 @@
+#include <pricer/valuation/european.hpp>
 #include "bindings.hpp"
 
 namespace nb = nanobind;

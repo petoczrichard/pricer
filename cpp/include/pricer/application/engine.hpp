@@ -1,6 +1,6 @@
 #pragma once
 
-#include <pricer/valuation/european.hpp>
+#include <pricer/valuation/types.hpp>
 
 namespace pricer {
 

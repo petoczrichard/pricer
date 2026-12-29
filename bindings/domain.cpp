@@ -88,8 +88,11 @@ void bind_domain(nb::module_& module) {
                               std::optional<double> forward, std::optional<double> volatility,
                               std::optional<double> normal_volatility, std::optional<Date> as_of,
                               const std::string& currency, std::uint64_t version) {
-            new (self) MarketSnapshot{rate, spot, forward, volatility, normal_volatility,
-                                      as_of, currency, version};
+            new (self) MarketSnapshot{
+                .rate = rate, .spot = spot, .forward = forward, .volatility = volatility,
+                .normal_volatility = normal_volatility, .as_of = as_of,
+                .currency = currency, .version = version
+            };
         }, nb::kw_only(), "rate"_a, "spot"_a = nb::none(), "forward"_a = nb::none(),
            "volatility"_a = nb::none(), "normal_volatility"_a = nb::none(),
            "as_of"_a = nb::none(), "currency"_a = "USD", "version"_a = 0)

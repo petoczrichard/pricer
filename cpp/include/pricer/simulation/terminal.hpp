@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -44,6 +45,11 @@ struct Moments {
     }
 
     void merge(const Moments& other) {
+        if (other.count == 0) return;
+        if (count == 0) {
+            *this = other;
+            return;
+        }
         const double delta = other.mean - mean;
         const double other_weight = static_cast<double>(other.count) / (count + other.count);
         m2 += other.m2 + delta * delta * count * other_weight;
@@ -52,6 +58,7 @@ struct Moments {
     }
 
     double standard_error() const {
+        assert(count >= 2);
         return std::sqrt(m2 / (count - 1) / count);
     }
 };

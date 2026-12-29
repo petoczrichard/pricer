@@ -3,6 +3,7 @@ project(pricer VERSION 0.1.0 LANGUAGES CXX)
 
 option(PRICER_BUILD_PYTHON "Build the nanobind module" OFF)
 option(PRICER_BUILD_EXAMPLES "Build the native pricing example" OFF)
+option(PRICER_BUILD_TESTS "Build native pricing tests" OFF)
 option(PRICER_ENABLE_OPENMP "Use OpenMP when available" ON)
 
 add_library(pricer_domain INTERFACE)
@@ -33,6 +34,11 @@ set_target_properties(pricer pricer_valuation PROPERTIES POSITION_INDEPENDENT_CO
 if(PRICER_BUILD_EXAMPLES)
     add_executable(european cpp/examples/european.cpp)
     target_link_libraries(european PRIVATE pricer::pricer)
+endif()
+
+if(PRICER_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
 endif()
 
 if(PRICER_BUILD_PYTHON)

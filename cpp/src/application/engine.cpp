@@ -1,7 +1,11 @@
+#include <pricer/valuation/european.hpp>
 #include <pricer/application/engine.hpp>
 
 namespace pricer {
 namespace {
+
+template<class... Cases>
+struct Overloaded : Cases... { using Cases::operator()...; };
 
 void check_threads(int threads) {
     if (threads < 1) throw InputError("threads must be positive");
@@ -27,7 +31,8 @@ valuation::Inputs resolve(const PriceRequest& request) {
     const double volatility = model == Model::bachelier
         ? required(market.normal_volatility, "normal_volatility")
         : required(market.volatility, "volatility");
-    return {option.strike, years_to_expiry, underlying, volatility, market.rate};
+    return {.strike = option.strike, .maturity = years_to_expiry, .underlying = underlying,
+            .volatility = volatility, .rate = market.rate};
 }
 
 } // namespace
@@ -40,23 +45,28 @@ PriceResult PricingEngine::price(const PriceRequest& request) const {
     using Clock = std::chrono::steady_clock;
     const auto start_time = Clock::now();
     const auto inputs = resolve(request);
-    PriceResult result{0, request.market.currency, request.market.version,
-                       request.model, request.method, {}, {}, 0};
+    PriceResult result{
+        .price = 0, .currency = request.market.currency, .snapshot_version = request.market.version,
+        .model = request.model, .method = request.method, .standard_error = {},
+        .confidence_interval = {}, .execution_time = 0
+    };
     const auto side = request.instrument.side;
-    if (auto* monte_carlo = std::get_if<MonteCarlo>(&result.method)) {
-        if (monte_carlo->threads == 0) monte_carlo->threads = config_.threads;
-        check_threads(monte_carlo->threads);
+    const auto simulate = [&](MonteCarlo& monte_carlo) {
+        if (monte_carlo.threads == 0) monte_carlo.threads = config_.threads;
+        check_threads(monte_carlo.threads);
         const auto [estimated_price, standard_error] =
-            valuation::simulate(inputs, request.model, side, *monte_carlo);
+            valuation::simulate(inputs, request.model, side, monte_carlo);
         if (!std::isfinite(standard_error)) throw NumericalError("nonfinite Monte Carlo standard error");
         result.price = estimated_price;
         result.standard_error = standard_error;
         const double margin_of_error = 1.959963984540054 * standard_error;
         result.confidence_interval = std::pair{
             estimated_price - margin_of_error, estimated_price + margin_of_error};
-    } else {
-        result.price = valuation::analytical(inputs, request.model, side);
-    }
+    };
+    std::visit(Overloaded{
+        [&](const Analytical&) { result.price = valuation::analytical(inputs, request.model, side); },
+        simulate
+    }, result.method);
     if (!std::isfinite(result.price)) throw NumericalError("nonfinite option price");
     result.execution_time = std::chrono::duration<double>(Clock::now() - start_time).count();
     return result;

@@ -2,6 +2,8 @@
 #include <pricer/simulation/terminal.hpp>
 
 #include <array>
+#include <format>
+#include <limits>
 #include <numbers>
 
 namespace pricer::valuation {
@@ -12,45 +14,101 @@ double cdf(double standard_score) {
 }
 
 template<Model PricingModel>
-struct Distribution {
-    double discount_factor, forward, strike, deviation;
+struct TerminalDistribution {
+    double forward, deviation;
 
-    explicit Distribution(Inputs inputs)
-        : discount_factor(std::exp(-inputs.rate * inputs.maturity)),
-          forward(PricingModel == Model::black_scholes
-                      ? inputs.underlying / discount_factor : inputs.underlying),
-          strike(inputs.strike), deviation(inputs.volatility * std::sqrt(inputs.maturity)) {}
-
-    double intrinsic(double payoff_sign) const {
-        return discount_factor * std::max(payoff_sign * (forward - strike), 0.0);
-    }
-
-    double value(double payoff_sign) const {
-        if (deviation == 0) return intrinsic(payoff_sign);
-        const double difference = payoff_sign * (forward - strike);
-        if constexpr (PricingModel == Model::bachelier) {
-            const double standard_score = difference / deviation;
-            const double normal_density = std::exp(-0.5 * standard_score * standard_score) /
-                                          std::sqrt(2.0 * std::numbers::pi);
-            return discount_factor * std::max(
-                difference * cdf(standard_score) + deviation * normal_density, 0.0);
-        } else {
-            const double scaled_log_moneyness = std::log(forward / strike) / deviation;
-            const double d1 = scaled_log_moneyness + 0.5 * deviation;
-            const double d2 = scaled_log_moneyness - 0.5 * deviation;
-            const double undiscounted_price = payoff_sign *
-                (forward * cdf(payoff_sign * d1) - strike * cdf(payoff_sign * d2));
-            return discount_factor * std::max(undiscounted_price, 0.0);
-        }
-    }
-
-    double sample(double normal_draw, double payoff_sign) const {
-        double terminal_price;
+    double sample(double z) const noexcept {
         if constexpr (PricingModel == Model::bachelier)
-            terminal_price = forward + deviation * normal_draw;
+            return forward + deviation * z;
         else
-            terminal_price = forward * std::exp(deviation * (normal_draw - 0.5 * deviation));
-        return discount_factor * std::max(payoff_sign * (terminal_price - strike), 0.0);
+            return forward * std::exp(deviation * (z - 0.5 * deviation));
+    }
+};
+
+double log_moneyness(double forward, double strike) {
+    const double gap = forward - strike;
+    if (std::abs(gap) < 0.01 * strike) return std::log1p(gap / strike);
+    // Outside these bounds division may overflow or produce a subnormal ratio.
+    if (strike < 1e-150 || strike > 1e150 ||
+        forward < 1e-150 || forward > 1e150)
+        return std::log(forward) - std::log(strike);
+    return std::log(forward / strike);
+}
+
+double scaled_cdf(double scale, double x) {
+    if (x >= -37) return scale * cdf(x);
+    // Below -37 the CDF approaches the subnormal range. Use the Mills ratio
+    // expansion in log space so the product can still be represented.
+    if (x < -55) return 0; // Even DBL_MAX times this probability rounds to zero.
+    const double t = 1 / (x * x);
+    const double series = 1 - t * (1 - t * (3 - t * (15 - t * (105 - 945 * t))));
+    return std::exp(std::log(scale) - 0.5 * x * x) * series /
+           (-x * std::sqrt(2 * std::numbers::pi));
+}
+
+double black_value(double forward, double deviation, VanillaPayoff payoff) {
+    const double strike = payoff.strike;
+    if (forward == strike && deviation < std::numeric_limits<double>::min())
+        return (forward * deviation) / std::sqrt(2 * std::numbers::pi);
+    if (forward == strike)
+        return forward * std::erf(deviation / (2 * std::numbers::sqrt2));
+
+    const double d = log_moneyness(forward, strike) / deviation;
+    if (deviation < 1e-4) {
+        // Price the OTM side, then recover the ITM side by parity. Integrate
+        // the normal density over the narrow CDF interval by midpoint expansion.
+        const double x = std::abs(d);
+        if (x > 55) return payoff(forward);
+        const double width = std::min(forward, strike) * deviation;
+        const double mass = (x > 37 ? std::exp(std::log(width) - 0.5 * x * x)
+                                    : width * std::exp(-0.5 * x * x)) / std::sqrt(2 * std::numbers::pi);
+        const double correction = (x * x - 1) * deviation * deviation / 24;
+        const double time_value = mass * (1 + correction)
+            - scaled_cdf(std::abs(forward - strike), -x - 0.5 * deviation);
+        return payoff(forward) + time_value;
+    }
+    const double d1 = d + 0.5 * deviation;
+    const double d2 = d - 0.5 * deviation;
+    return payoff.sign * (scaled_cdf(forward, payoff.sign * d1) -
+                          scaled_cdf(strike, payoff.sign * d2));
+}
+
+template<Model PricingModel>
+struct Valuation {
+    double discount;
+    TerminalDistribution<PricingModel> distribution;
+    VanillaPayoff payoff;
+
+    Valuation(Inputs inputs, double sign)
+        : discount(std::exp(-inputs.rate * inputs.maturity)),
+          distribution{PricingModel == Model::black_scholes
+                           ? inputs.underlying / discount : inputs.underlying,
+                       inputs.volatility * std::sqrt(inputs.maturity)},
+          payoff{inputs.strike, sign} {}
+
+    double intrinsic() const { return discount * payoff(distribution.forward); }
+
+    double value() const {
+        const auto [forward, deviation] = distribution;
+        if (deviation == 0) return intrinsic();
+        double price;
+        if constexpr (PricingModel == Model::bachelier) {
+            const double difference = payoff.sign * (forward - payoff.strike);
+            const double score = difference / deviation;
+            const double density = std::exp(-0.5 * score * score) / std::sqrt(2 * std::numbers::pi);
+            price = difference * cdf(score) + deviation * density;
+        } else {
+            price = black_value(forward, deviation, payoff);
+        }
+        // Only clamp roundoff. Nonfinite results are reported outside parallel loops.
+        constexpr double tolerance = 16 * std::numeric_limits<double>::epsilon();
+        if (price < 0 && -price > tolerance * std::max(std::abs(forward), std::abs(payoff.strike)))
+            return std::numeric_limits<double>::quiet_NaN();
+        return discount * std::max(price, 0.0);
+    }
+
+    double discounted_payoff(double z) const {
+        return discount * payoff(distribution.sample(z));
     }
 };
 
@@ -70,23 +128,33 @@ double direction(Side side) {
     throw InputError("invalid option side");
 }
 
+[[noreturn]] void invalid(const char* message, double value) {
+    throw InputError(std::format("{}, got {}", message, value));
+}
+
 template<Model PricingModel>
 void validate(Inputs inputs) {
     if (!std::isfinite(inputs.maturity) || inputs.maturity < 0)
-        throw InputError("maturity must be finite and nonnegative");
-    if (!std::isfinite(inputs.rate)) throw InputError("rate must be finite");
+        invalid("maturity must be finite and nonnegative", inputs.maturity);
+    if (!std::isfinite(inputs.rate)) invalid("rate must be finite", inputs.rate);
     if (!std::isfinite(inputs.volatility) || inputs.volatility < 0)
-        throw InputError("volatility must be finite and nonnegative");
-    if (!std::isfinite(inputs.underlying)) throw InputError("underlying must be finite");
-    if (!std::isfinite(inputs.strike)) throw InputError("strike must be finite");
+        invalid("volatility must be finite and nonnegative", inputs.volatility);
+    if (!std::isfinite(inputs.underlying)) invalid("underlying must be finite", inputs.underlying);
+    if (!std::isfinite(inputs.strike)) invalid("strike must be finite", inputs.strike);
     if constexpr (PricingModel != Model::bachelier) {
-        if (inputs.underlying <= 0) throw InputError("lognormal underlying must be positive");
-        if (inputs.strike <= 0) throw InputError("lognormal strike must be positive");
+        if (inputs.underlying <= 0) invalid("lognormal underlying must be positive", inputs.underlying);
+        if (inputs.strike <= 0) invalid("lognormal strike must be positive", inputs.strike);
     }
-    if (std::abs(inputs.rate * inputs.maturity) > 700 ||
+    // Keep both discounting and its reciprocal below the double overflow limit.
+    constexpr double max_abs_rate_time = 700;
+    if (std::abs(inputs.rate * inputs.maturity) > max_abs_rate_time ||
         !std::isfinite(inputs.volatility * std::sqrt(inputs.maturity)))
-        throw InputError("rate or volatility out of range for maturity");
+        throw InputError(std::format("rate {} or volatility {} out of range for maturity {}",
+                                     inputs.rate, inputs.volatility, inputs.maturity));
     if constexpr (PricingModel == Model::black_scholes) {
+        // With |rate * maturity| <= 700 this range maps to normal doubles
+        // even at both endpoints. Avoid a second exp for ordinary spots.
+        if (inputs.underlying >= 1e-3 && inputs.underlying <= 1e4) return;
         const double forward = inputs.underlying / std::exp(-inputs.rate * inputs.maturity);
         if (!std::isfinite(forward) || forward == 0)
             throw InputError("implied forward out of range");
@@ -94,8 +162,9 @@ void validate(Inputs inputs) {
 }
 
 Inputs row(const Batch& batch, std::size_t row_index) {
-    return {batch.strikes[row_index], batch.maturities[row_index], batch.underlyings[row_index],
-            batch.volatilities[row_index], batch.rates[row_index]};
+    return {.strike = batch.strikes[row_index], .maturity = batch.maturities[row_index],
+            .underlying = batch.underlyings[row_index], .volatility = batch.volatilities[row_index],
+            .rate = batch.rates[row_index]};
 }
 
 template<Model PricingModel>
@@ -104,8 +173,8 @@ Estimate run(Inputs inputs, double payoff_sign, MonteCarlo settings) {
     const auto observation_count = settings.paths / (settings.antithetic ? 2 : 1);
     if (observation_count < 2 || (settings.antithetic && settings.paths % 2))
         throw InputError("need at least two observations and complete antithetic pairs");
-    const Distribution<PricingModel> distribution(inputs);
-    if (distribution.deviation == 0) return {distribution.intrinsic(payoff_sign), 0.0};
+    const Valuation<PricingModel> valuation(inputs, payoff_sign);
+    if (valuation.distribution.deviation == 0) return {valuation.intrinsic(), 0.0};
 
     // Bound scratch space even for very large runs. Each block owns its reduction.
     constexpr int blocks_per_wave = 256;
@@ -124,9 +193,9 @@ Estimate run(Inputs inputs, double payoff_sign, MonteCarlo settings) {
                 std::min<std::uint64_t>(block_size, observation_count - first_observation);
             simulation::Moments local_moments;
             const auto observe = [&](double normal_draw) {
-                const double discounted_payoff = distribution.sample(normal_draw, payoff_sign);
+                const double discounted_payoff = valuation.discounted_payoff(normal_draw);
                 local_moments.add(settings.antithetic
-                    ? 0.5 * discounted_payoff + 0.5 * distribution.sample(-normal_draw, payoff_sign)
+                    ? 0.5 * discounted_payoff + 0.5 * valuation.discounted_payoff(-normal_draw)
                     : discounted_payoff);
             };
             for (std::uint64_t offset = 0; offset < block_observations; offset += 2) {
@@ -171,7 +240,7 @@ double analytical(Inputs inputs, Model model, Side side) {
     const double payoff_sign = direction(side);
     return dispatch(model, [&]<Model PricingModel>() {
         validate<PricingModel>(inputs);
-        return Distribution<PricingModel>(inputs).value(payoff_sign);
+        return Valuation<PricingModel>(inputs, payoff_sign).value();
     });
 }
 
@@ -205,7 +274,7 @@ std::vector<double> analytical_batch(const Batch& batch, int threads) {
 #endif
             for (std::size_t row_index = first_row; row_index < end_row; ++row_index)
                 prices[row_index] =
-                    Distribution<PricingModel>(row(batch, row_index)).value(payoff_sign);
+                    Valuation<PricingModel>(row(batch, row_index), payoff_sign).value();
         }
         for (std::size_t row_index = 0; row_index < row_count; ++row_index)
             if (!std::isfinite(prices[row_index]))

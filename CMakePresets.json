@@ -1,0 +1,75 @@
+{
+  "version": 2,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "python",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": {
+        "PRICER_BUILD_PYTHON": "ON",
+        "Python_ROOT_DIR": "$penv{CONDA_PREFIX}",
+        "CMAKE_PREFIX_PATH": "$penv{CONDA_PREFIX}/Library;$penv{CONDA_PREFIX}/Lib/site-packages"
+      }
+    },
+    {
+      "name": "release",
+      "inherits": "python"
+    },
+    {
+      "name": "debug",
+      "inherits": "python"
+    },
+    {
+      "name": "tests",
+      "inherits": "base",
+      "cacheVariables": {
+        "PRICER_BUILD_TESTS": "ON",
+        "PRICER_BUILD_PYTHON": "OFF",
+        "FETCHCONTENT_BASE_DIR": "${sourceDir}/build/dependencies"
+      }
+    },
+    {
+      "name": "benchmarks",
+      "inherits": "python"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "configuration": "Release"
+    },
+    {
+      "name": "debug",
+      "configurePreset": "debug",
+      "configuration": "Debug"
+    },
+    {
+      "name": "tests",
+      "configurePreset": "tests",
+      "configuration": "Release"
+    },
+    {
+      "name": "benchmarks",
+      "configurePreset": "benchmarks",
+      "configuration": "Release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "tests",
+      "configurePreset": "tests",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

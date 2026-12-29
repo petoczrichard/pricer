@@ -43,9 +43,13 @@ Output price_batch(const PricingEngine& engine, Array strikes, Array maturities,
         throw InputError("lognormal models require volatilities only");
 
     const Batch batch_inputs{
-        view(strikes), view(maturities), view(uses_spot ? *spots : *forwards),
-        view(uses_normal_volatility ? *normal_volatilities : *volatilities),
-        view(rates), model, parse_side(option_type)
+        .strikes = view(strikes),
+        .maturities = view(maturities),
+        .underlyings = view(uses_spot ? *spots : *forwards),
+        .volatilities = view(uses_normal_volatility ? *normal_volatilities : *volatilities),
+        .rates = view(rates),
+        .model = model,
+        .side = parse_side(option_type)
     };
     auto prices = std::make_unique<std::vector<double>>();
     {

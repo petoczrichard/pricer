@@ -21,6 +21,15 @@ enum class Model { black_scholes, black76, bachelier };
 using Date = std::chrono::sys_days;
 using Maturity = std::variant<double, Date>; // ACT/365F years or an absolute date
 
+struct VanillaPayoff {
+    double strike;
+    double sign;
+
+    constexpr double operator()(double underlying) const noexcept {
+        return std::max(sign * (underlying - strike), 0.0);
+    }
+};
+
 struct EuropeanOption {
     double strike;
     Maturity maturity;
@@ -28,7 +37,7 @@ struct EuropeanOption {
     std::optional<Maturity> settlement = std::nullopt;
 
     double payoff(double underlying) const noexcept {
-        return std::max(0.0, side == Side::call ? underlying - strike : strike - underlying);
+        return VanillaPayoff{strike, side == Side::call ? 1.0 : -1.0}(underlying);
     }
 };
 
