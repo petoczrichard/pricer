@@ -9,5 +9,8 @@ nanobind_add_stub(pricer_stubs
     MARKER_FILE "${stub_package}/py.typed"
 )
 
-install(FILES "${stub_package}/_native.pyi" "${stub_package}/py.typed"
-        DESTINATION pricer)
+install(FILES
+    "${stub_package}/_native.pyi"
+    "${stub_package}/py.typed"
+    DESTINATION pricer
+)

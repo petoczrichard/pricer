@@ -20,7 +20,11 @@ struct MonteCarlo {
 struct Batch {
     // ACT/365F years, spot for Black-Scholes or forward otherwise.
     // Bachelier takes absolute volatility, lognormal models take decimals.
-    std::span<const double> strikes, maturities, underlyings, volatilities, rates;
+    std::span<const double> strikes,
+                            maturities,
+                            underlyings,
+                            volatilities,
+                            rates;
     Model model;
     Side side = Side::call;
 };

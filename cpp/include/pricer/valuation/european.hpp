@@ -20,9 +20,15 @@ inline constexpr char rng[] = "Philox4x32-10/Box-Muller-v1";
 bool has_openmp() noexcept;
 const char* compiler() noexcept;
 const char* floating_point_options() noexcept;
+
 double analytical(Inputs inputs, Model model, Side side);
 std::vector<double> analytical_batch(const Batch& batch, int threads);
-Estimate simulate(Inputs inputs, Model model, Side side, MonteCarlo settings);
+Estimate simulate(
+    Inputs inputs,
+    Model model,
+    Side side,
+    MonteCarlo settings
+);
 
 } // namespace valuation
 } // namespace pricer

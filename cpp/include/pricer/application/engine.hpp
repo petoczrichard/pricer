@@ -33,6 +33,7 @@ public:
     explicit PricingEngine(EngineConfig config = {});
     [[nodiscard]] PriceResult price(const PriceRequest& request) const;
     [[nodiscard]] std::vector<double> price_batch(const Batch& batch) const;
+
 private:
     EngineConfig config_;
 };

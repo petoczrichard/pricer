@@ -36,8 +36,15 @@ Set `$source` to its source path, `$build` to its absolute build path and
 
 ```powershell
 $nb = python -m nanobind --cmake_dir
-cmake -S $source -B $build -DPRICER_BUILD_PYTHON=ON -DPRICER_BUILD_EXAMPLES=ON "-Dnanobind_DIR=$nb"
+cmake `
+    -S $source `
+    -B $build `
+    -DPRICER_BUILD_PYTHON=ON `
+    -DPRICER_BUILD_EXAMPLES=ON `
+    "-Dnanobind_DIR=$nb"
+
 cmake --build $build --config Release --parallel 6
+
 $env:PYTHONPATH = "$build\python\Release;$env:PYTHONPATH"
 python benchmarks/european/run.py $revision
 ```

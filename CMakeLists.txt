@@ -12,15 +12,20 @@ target_compile_features(pricer_domain INTERFACE cxx_std_23)
 
 add_library(pricer_valuation STATIC cpp/src/valuation/european.cpp)
 target_link_libraries(pricer_valuation PUBLIC pricer_domain)
+
 target_compile_definitions(pricer_valuation PRIVATE
-    "PRICER_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
+    "PRICER_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\""
+)
+
 if(MSVC)
     target_compile_options(pricer_valuation PRIVATE /fp:precise)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(pricer_valuation PRIVATE -fno-fast-math -ffp-contract=off)
 endif()
+
 if(PRICER_ENABLE_OPENMP)
     find_package(OpenMP QUIET COMPONENTS CXX)
+
     if(OpenMP_CXX_FOUND)
         target_link_libraries(pricer_valuation PRIVATE OpenMP::OpenMP_CXX)
     endif()
@@ -44,23 +49,35 @@ endif()
 if(PRICER_BUILD_PYTHON)
     find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
     find_package(nanobind CONFIG REQUIRED)
+
     if(nanobind_VERSION VERSION_LESS "2.9.2")
         message(FATAL_ERROR "nanobind >= 2.9.2 is required.")
     endif()
+
     nanobind_add_module(_native
         bindings/module.cpp
         bindings/domain.cpp
         bindings/engine.cpp
     )
+
     target_link_libraries(_native PRIVATE pricer::pricer)
+
     set(python_root "${CMAKE_CURRENT_BINARY_DIR}/python/$<CONFIG>")
     set_target_properties(_native PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${python_root}/pricer"
         RUNTIME_OUTPUT_DIRECTORY "${python_root}/pricer"
     )
-    file(GENERATE OUTPUT "${python_root}/pricer/__init__.py"
-         INPUT "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/__init__.py")
-    install(TARGETS _native LIBRARY DESTINATION pricer RUNTIME DESTINATION pricer)
+
+    file(GENERATE
+        OUTPUT "${python_root}/pricer/__init__.py"
+        INPUT "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/__init__.py"
+    )
+
+    install(TARGETS _native
+        LIBRARY DESTINATION pricer
+        RUNTIME DESTINATION pricer
+    )
     install(FILES bindings/python/__init__.py DESTINATION pricer)
+
     add_subdirectory(stubs)
 endif()

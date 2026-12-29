@@ -11,9 +11,17 @@
 
 namespace pricer {
 
-struct InputError : std::invalid_argument { using std::invalid_argument::invalid_argument; };
-struct Unsupported : InputError { using InputError::InputError; };
-struct NumericalError : std::runtime_error { using std::runtime_error::runtime_error; };
+struct InputError : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
+struct Unsupported : InputError {
+    using InputError::InputError;
+};
+
+struct NumericalError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
 enum class Side { call, put };
 enum class Model { black_scholes, black76, bachelier };
@@ -37,7 +45,10 @@ struct EuropeanOption {
     std::optional<Maturity> settlement = std::nullopt;
 
     double payoff(double underlying) const noexcept {
-        return VanillaPayoff{strike, side == Side::call ? 1.0 : -1.0}(underlying);
+        return VanillaPayoff{
+            .strike = strike,
+            .sign = side == Side::call ? 1.0 : -1.0
+        }(underlying);
     }
 };
 
@@ -53,8 +64,12 @@ struct MarketSnapshot {
     const std::uint64_t version = 0;
 
     double years(const Maturity& term) const {
-        if (auto year_fraction = std::get_if<double>(&term)) return *year_fraction;
-        if (!as_of) throw InputError("as_of is required for dated contracts");
+        if (auto year_fraction = std::get_if<double>(&term))
+            return *year_fraction;
+
+        if (!as_of)
+            throw InputError("as_of is required for dated contracts");
+
         return (std::get<Date>(term) - *as_of).count() / 365.0;
     }
 };
