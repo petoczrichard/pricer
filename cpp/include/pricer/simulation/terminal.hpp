@@ -11,11 +11,20 @@ namespace pricer::simulation {
 
 // Philox4x32-10. Each counter produces two independent terminal normals.
 // Counter lanes 2 and 3 reserve a stream purpose and a time/factor coordinate.
-inline std::pair<double, double> normals(std::uint64_t seed, std::uint64_t pair_index) {
+inline std::pair<double, double> normals(
+    std::uint64_t seed,
+    std::uint64_t pair_index,
+    std::uint32_t stream = 1
+) {
     using Word = std::uint32_t;
     using WideWord = std::uint64_t;
 
-    std::array<Word, 4> counter{Word(pair_index), Word(pair_index >> 32), 1, 0};
+    std::array<Word, 4> counter{
+        Word(pair_index),
+        Word(pair_index >> 32),
+        stream,
+        0
+    };
     Word low_key = Word(seed), high_key = Word(seed >> 32);
 
     for (int round = 0; round < 10; ++round) {
@@ -45,6 +54,48 @@ inline std::pair<double, double> normals(std::uint64_t seed, std::uint64_t pair_
 
     return {radius * std::cos(angle), radius * std::sin(angle)};
 }
+
+// Centered online co-moment for an estimator and a zero-mean control.
+struct Covariance {
+    std::uint64_t count = 0;
+    double mean = 0;
+    double control_mean = 0;
+    double control_m2 = 0;
+    double co_moment = 0;
+
+    void add(double value, double control) {
+        const double change = value - mean;
+        const double control_change = control - control_mean;
+        const double n = static_cast<double>(++count);
+        mean += change / n;
+        control_mean += control_change / n;
+
+        co_moment += change * (control - control_mean);
+        control_m2 += control_change * (control - control_mean);
+    }
+
+    void merge(const Covariance& other) {
+        if (other.count == 0) return;
+        if (count == 0) {
+            *this = other;
+            return;
+        }
+
+        const double weight = static_cast<double>(other.count) / (count + other.count);
+        const double change = other.mean - mean;
+        const double control_change = other.control_mean - control_mean;
+
+        co_moment += other.co_moment + change * control_change * count * weight;
+        control_m2 += other.control_m2 + control_change * control_change * count * weight;
+        mean += change * weight;
+        control_mean += control_change * weight;
+        count += other.count;
+    }
+
+    double coefficient() const {
+        return control_m2 > 0 ? co_moment / control_m2 : 0;
+    }
+};
 
 struct Moments {
     std::uint64_t count = 0;

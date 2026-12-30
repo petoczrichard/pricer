@@ -1,5 +1,6 @@
-#include <pricer/valuation/european.hpp>
 #include <pricer/application/engine.hpp>
+#include <pricer/valuation/european.hpp>
+#include <type_traits>
 
 namespace pricer {
 namespace {
@@ -23,8 +24,11 @@ double required(std::optional<double> field, const char* field_name) {
     return *field;
 }
 
-valuation::Inputs resolve(const PriceRequest& request) {
-    const auto& [option, market, model, method] = request;
+template<class Request>
+valuation::Inputs resolve(const Request& request) {
+    const auto& option = request.instrument;
+    const auto& market = request.market;
+    const auto model = request.model;
 
     if (market.currency.size() != 3 ||
         market.currency.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos)
@@ -37,9 +41,12 @@ valuation::Inputs resolve(const PriceRequest& request) {
     const double underlying = model == Model::black_scholes
         ? required(market.spot, "spot")
         : required(market.forward, "forward");
-    const double volatility = model == Model::bachelier
-        ? required(market.normal_volatility, "normal_volatility")
-        : required(market.volatility, "volatility");
+    double volatility = 0;
+    if constexpr (!std::is_same_v<Request, ImpliedVolatilityRequest>) {
+        volatility = model == Model::bachelier
+            ? required(market.normal_volatility, "normal_volatility")
+            : required(market.volatility, "volatility");
+    }
 
     return {
         .strike = option.strike,
@@ -110,6 +117,56 @@ PriceResult PricingEngine::price(const PriceRequest& request) const {
 
 std::vector<double> PricingEngine::price_batch(const Batch& batch) const {
     return valuation::analytical_batch(batch, config_.threads);
+}
+
+RiskResult PricingEngine::greeks(const RiskRequest& request) const {
+    RiskResult result{
+        .currency = request.market.currency,
+        .snapshot_version = request.market.version,
+        .model = request.model,
+        .method = request.method
+    };
+
+    std::visit([&](auto& method) {
+        if constexpr (requires { method.simulation; }) {
+            auto& threads = method.simulation.threads;
+            if (threads == 0) threads = config_.threads;
+            check_threads(threads);
+        }
+    }, result.method);
+
+    valuation::risk(
+        resolve(request),
+        request.instrument.side,
+        request.requested,
+        result
+    );
+    return result;
+}
+
+BatchRisk PricingEngine::greeks_batch(
+    const Batch& batch,
+    const Measures& requested
+) const {
+    return valuation::risk_batch(batch, requested, config_.threads);
+}
+
+SolverResult PricingEngine::implied_volatility(
+    const ImpliedVolatilityRequest& request
+) const {
+    return valuation::invert(
+        resolve(request),
+        request.model,
+        request.instrument.side,
+        request.target_price,
+        request.solver
+    );
+}
+
+std::vector<SolverResult> PricingEngine::implied_volatility_batch(
+    const ImpliedVolatilityBatch& batch
+) const {
+    return valuation::invert_batch(batch, config_.threads);
 }
 
 } // namespace pricer

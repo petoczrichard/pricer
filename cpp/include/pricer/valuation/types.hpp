@@ -15,6 +15,7 @@ struct MonteCarlo {
     std::uint64_t seed = 42;
     bool antithetic = false;
     int threads = 0; // inherit engine setting
+    std::uint64_t control_pilot_paths = 0; // Additional independent paths, zero disables.
 };
 
 struct Batch {

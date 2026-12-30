@@ -29,24 +29,28 @@ NB_MODULE(_native, module) {
                 std::uint64_t paths,
                 std::uint64_t seed,
                 bool antithetic,
-                int threads
+                int threads,
+                std::uint64_t control_pilot_paths
             ) {
                 new (self) MonteCarlo{
                     .paths = paths,
                     .seed = seed,
                     .antithetic = antithetic,
-                    .threads = threads
+                    .threads = threads,
+                    .control_pilot_paths = control_pilot_paths
                 };
             },
             "paths"_a = 100'000,
             "seed"_a = 42,
             "antithetic"_a = false,
-            "threads"_a = 0
+            "threads"_a = 0,
+            "control_pilot_paths"_a = 0
         )
         .def_ro("paths", &MonteCarlo::paths)
         .def_ro("seed", &MonteCarlo::seed)
         .def_ro("antithetic", &MonteCarlo::antithetic)
-        .def_ro("threads", &MonteCarlo::threads);
+        .def_ro("threads", &MonteCarlo::threads)
+        .def_ro("control_pilot_paths", &MonteCarlo::control_pilot_paths);
 
     module.def("BlackScholes", [] { return Model::black_scholes; });
     module.def("Black76", [] { return Model::black76; });
