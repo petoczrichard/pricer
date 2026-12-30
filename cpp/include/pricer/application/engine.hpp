@@ -1,6 +1,6 @@
 #pragma once
 
-#include <pricer/valuation/types.hpp>
+#include <pricer/risk/types.hpp>
 
 namespace pricer {
 
@@ -33,6 +33,19 @@ public:
     explicit PricingEngine(EngineConfig config = {});
     [[nodiscard]] PriceResult price(const PriceRequest& request) const;
     [[nodiscard]] std::vector<double> price_batch(const Batch& batch) const;
+
+    [[nodiscard]] RiskResult greeks(const RiskRequest& request) const;
+    [[nodiscard]] BatchRisk greeks_batch(
+        const Batch& batch,
+        const Measures& requested = {}
+    ) const;
+    [[nodiscard]] SolverResult implied_volatility(
+        const ImpliedVolatilityRequest& request
+    ) const;
+
+    [[nodiscard]] std::vector<SolverResult> implied_volatility_batch(
+        const ImpliedVolatilityBatch& batch
+    ) const;
 
 private:
     EngineConfig config_;

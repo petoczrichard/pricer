@@ -23,6 +23,7 @@ add_executable(pricer_tests
     cpp/valuation/monte_carlo.cpp
     cpp/application/engine.cpp
     cpp/application/parallel.cpp
+    cpp/application/risk.cpp
 )
 
 target_link_libraries(pricer_tests PRIVATE pricer::pricer Catch2::Catch2WithMain)

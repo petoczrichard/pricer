@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(pricer VERSION 0.1.0 LANGUAGES CXX)
+project(pricer VERSION 0.2.0 LANGUAGES CXX)
 
 option(PRICER_BUILD_PYTHON "Build the nanobind module" OFF)
 option(PRICER_BUILD_EXAMPLES "Build the native pricing example" OFF)
@@ -10,7 +10,11 @@ add_library(pricer_domain INTERFACE)
 target_include_directories(pricer_domain INTERFACE cpp/include)
 target_compile_features(pricer_domain INTERFACE cxx_std_23)
 
-add_library(pricer_valuation STATIC cpp/src/valuation/european.cpp)
+add_library(pricer_valuation STATIC
+    cpp/src/valuation/european.cpp
+    cpp/src/valuation/risk.cpp
+    cpp/src/valuation/implied_volatility.cpp
+)
 target_link_libraries(pricer_valuation PUBLIC pricer_domain)
 
 target_compile_definitions(pricer_valuation PRIVATE
@@ -37,6 +41,9 @@ target_link_libraries(pricer PUBLIC pricer_domain PRIVATE pricer_valuation)
 set_target_properties(pricer pricer_valuation PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(PRICER_BUILD_EXAMPLES)
+    add_executable(gas_hedge cpp/examples/gas_hedge.cpp)
+    target_link_libraries(gas_hedge PRIVATE pricer::pricer)
+
     add_executable(european cpp/examples/european.cpp)
     target_link_libraries(european PRIVATE pricer::pricer)
 endif()
@@ -58,6 +65,7 @@ if(PRICER_BUILD_PYTHON)
         bindings/module.cpp
         bindings/domain.cpp
         bindings/engine.cpp
+        bindings/risk.cpp
     )
 
     target_link_libraries(_native PRIVATE pricer::pricer)
